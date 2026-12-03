@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -225,7 +226,7 @@ def train_and_evaluate_churn_models(
             min_samples_leaf=5,
             class_weight=cw,
             random_state=random_state,
-            n_jobs=-1,
+            n_jobs=1 if sys.platform == "emscripten" else -1,
         ),
     }
 
