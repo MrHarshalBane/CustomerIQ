@@ -281,3 +281,40 @@ def get_clean_numeric_columns(df: pd.DataFrame) -> List[str]:
         if pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
             cols.append(col)
     return cols
+
+
+def standardize_dataframe_schema(
+    df: pd.DataFrame,
+    snake_case: bool = False,
+    missing_strategy: str = "smart",
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """Return a standardized, clean Pandas DataFrame with normalized headers, types, and target labels."""
+    cleaned, log = clean_dataset(df, missing_strategy=missing_strategy)
+    for col in cleaned.columns:
+        if pd.api.types.is_object_dtype(cleaned[col]) or pd.api.types.is_string_dtype(cleaned[col]):
+            cleaned[col] = cleaned[col].astype(str).str.strip()
+
+    if snake_case:
+        import re
+
+        cleaned.columns = [
+            re.sub(r"[\s\-]+", "_", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(c).strip())).lower()
+            for c in cleaned.columns
+        ]
+        log["snake_case_applied"] = True
+    else:
+        log["snake_case_applied"] = False
+
+    return cleaned, log
+
+
+def compute_dataframe_describe(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute a tidy Pandas .describe() summary table for all clean numeric columns."""
+    num_cols = get_clean_numeric_columns(df)
+    if not num_cols:
+        return pd.DataFrame(columns=["feature", "count", "mean", "std", "min", "25%", "50%", "75%", "max"])
+    desc = df[num_cols].describe().T.reset_index().rename(columns={"index": "feature"})
+    for stat_col in ["mean", "std", "min", "25%", "50%", "75%", "max"]:
+        if stat_col in desc.columns:
+            desc[stat_col] = desc[stat_col].round(2)
+    return desc

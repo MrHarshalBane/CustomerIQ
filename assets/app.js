@@ -1,10 +1,7 @@
 (() => {
-  const SEGMENT_COLORS = {
-    "High Value Customers": "#10B981",
-    "Regular Customers": "#2563EB",
-    "Low Engagement Customers": "#F59E0B",
-    "At-Risk Customers": "#EF4444",
-  };
+  const Charts = window.CustomerIQCharts;
+  const DF = window.CustomerDataFrame;
+  const SEGMENT_COLORS = Charts.SEGMENT_COLORS;
 
   const state = {
     data: null,
@@ -12,6 +9,23 @@
     theme: localStorage.getItem("ciq_theme") || "light",
     scatterMode: "pca",
     selectedModel: "Logistic Regression",
+    dataStudio: {
+      sourceMode: "raw_demo", // "raw_demo" | "clean_full" | "uploaded"
+      uploadedName: null,
+      rawDf: null,
+      cleanResult: null,
+      activeTab: "audit", // "audit" | "preview" | "describe" | "pandas_code"
+      previewMode: "clean", // "clean" | "raw"
+      options: {
+        coerceNumeric: true,
+        removeDuplicates: true,
+        deduplicateById: true,
+        standardizeChurn: true,
+        snakeCaseColumns: false,
+        missingStrategy: "smart",
+      },
+      uploadError: null,
+    },
     explorer: {
       search: "",
       segment: "All",
@@ -66,40 +80,6 @@
     }
   }
 
-  function plotlyPalette() {
-    if (state.theme === "dark") {
-      return {
-        text: "#E2E8F0",
-        grid: "rgba(148, 163, 184, 0.16)",
-        plotBg: "rgba(15, 23, 42, 0.35)",
-        donutLine: "#0F172A",
-      };
-    }
-    return {
-      text: "#0F172A",
-      grid: "rgba(15, 23, 42, 0.08)",
-      plotBg: "rgba(248, 250, 252, 0.7)",
-      donutLine: "#FFFFFF",
-    };
-  }
-
-  function baseLayout(title, height = 360) {
-    const pal = plotlyPalette();
-    return {
-      title: {
-        text: title,
-        font: { size: 15, color: pal.text, family: "Inter, Segoe UI, sans-serif" },
-      },
-      paper_bgcolor: "rgba(0,0,0,0)",
-      plot_bgcolor: pal.plotBg,
-      font: { color: pal.text, family: "Inter, Segoe UI, sans-serif", size: 12 },
-      height,
-      margin: { l: 48, r: 28, t: 48, b: 42 },
-      xaxis: { gridcolor: pal.grid, zerolinecolor: pal.grid },
-      yaxis: { gridcolor: pal.grid, zerolinecolor: pal.grid },
-    };
-  }
-
   function renderHeader(title, subtitle) {
     const m = state.data.meta;
     const banner = m.isSynthetic
@@ -131,7 +111,7 @@
     main.innerHTML = `
       ${renderHeader(
         "CustomerIQ Executive Dashboard",
-        "Unified customer segmentation, churn risk monitoring, and revenue intelligence."
+        "Unified customer segmentation, churn risk monitoring, and modular Plotly revenue intelligence."
       )}
       <div class="kpi-grid-6">
         ${kpiCard("Total Customers", fmtInt(kpis.totalCustomers), `MRR: ${fmtMoney(kpis.monthlyRevenue)}`, "#2563EB")}
@@ -143,113 +123,430 @@
       </div>
 
       <div class="grid-2">
-        <div class="card"><div id="chartSegDonut" class="chart-box"></div></div>
-        <div class="card"><div id="chartTenureTrend" class="chart-box"></div></div>
+        ${Charts.renderChartCard({
+          id: "chartSegDonut",
+          title: "Segment Composition",
+          subtitle: "K-Means behavioral customer distribution",
+          badge: "Plotly Donut",
+          minHeight: 360,
+        })}
+        ${Charts.renderChartCard({
+          id: "chartTenureTrend",
+          title: "Tenure Cohort Attrition",
+          subtitle: "Customer volume vs observed churn rate (%)",
+          badge: "Dual-Axis Component",
+          minHeight: 360,
+        })}
       </div>
-      <div class="card"><div id="chartRevHist" class="chart-box"></div></div>
+
+      ${Charts.renderChartCard({
+        id: "chartRevHist",
+        title: "Monthly Revenue Distribution",
+        subtitle: "Retained vs churned MonthlyCharges density overlay",
+        badge: "Overlay Histogram",
+        minHeight: 350,
+      })}
     `;
 
-    const pal = plotlyPalette();
-
-    Plotly.newPlot(
-      "chartSegDonut",
-      [
-        {
-          type: "pie",
-          labels: segmentSummary.map((s) => s.segment),
-          values: segmentSummary.map((s) => s.customers),
-          hole: 0.52,
-          marker: {
-            colors: segmentSummary.map((s) => SEGMENT_COLORS[s.segment] || "#2563EB"),
-            line: { color: pal.donutLine, width: 2 },
-          },
-          textinfo: "percent+label",
-        },
-      ],
-      {
-        ...baseLayout("Customer Distribution by Segment", 360),
-        showlegend: false,
-      },
-      { responsive: true, displayModeBar: false }
-    );
-
-    const trendLayout = baseLayout("Churn Rate Trend Across Tenure Cohorts", 360);
-    trendLayout.yaxis = {
-      title: "Churn Rate (%)",
-      gridcolor: pal.grid,
-      range: [0, Math.max(...tenureCohorts.map((c) => c.churnRate)) * 1.25],
-    };
-    trendLayout.yaxis2 = {
-      title: "Customers",
-      overlaying: "y",
-      side: "right",
-      showgrid: false,
-    };
-    trendLayout.legend = { orientation: "h", y: 1.12, x: 1, xanchor: "right" };
-
-    Plotly.newPlot(
-      "chartTenureTrend",
-      [
-        {
-          type: "bar",
-          x: tenureCohorts.map((c) => c.cohort),
-          y: tenureCohorts.map((c) => c.customers),
-          name: "Customers",
-          marker: { color: "rgba(37, 99, 235, 0.28)" },
-          yaxis: "y2",
-        },
-        {
-          type: "scatter",
-          mode: "lines+markers+text",
-          x: tenureCohorts.map((c) => c.cohort),
-          y: tenureCohorts.map((c) => c.churnRate),
-          name: "Churn Rate (%)",
-          text: tenureCohorts.map((c) => `${c.churnRate.toFixed(1)}%`),
-          textposition: "top center",
-          line: { color: "#EF4444", width: 3 },
-          marker: { size: 8, color: "#EF4444" },
-        },
-      ],
-      trendLayout,
-      { responsive: true, displayModeBar: false }
-    );
-
-    const histLayout = baseLayout("Monthly Revenue Distribution by Churn Status", 350);
-    histLayout.barmode = "overlay";
-    histLayout.xaxis.title = "Monthly Charges ($)";
-    histLayout.yaxis.title = "Customer Count";
-    histLayout.legend = { orientation: "h", y: 1.12, x: 1, xanchor: "right" };
-
-    Plotly.newPlot(
-      "chartRevHist",
-      [
-        {
-          type: "bar",
-          x: revHist.map((b) => b.binLabel),
-          y: revHist.map((b) => b.retained),
-          name: "Retained (No)",
-          marker: { color: "rgba(37, 99, 235, 0.72)" },
-        },
-        {
-          type: "bar",
-          x: revHist.map((b) => b.binLabel),
-          y: revHist.map((b) => b.churned),
-          name: "Churned (Yes)",
-          marker: { color: "rgba(239, 68, 68, 0.72)" },
-        },
-      ],
-      histLayout,
-      { responsive: true, displayModeBar: false }
-    );
+    Charts.mountPlot("chartSegDonut", Charts.SegmentDonutChart(segmentSummary, state.theme));
+    Charts.mountPlot("chartTenureTrend", Charts.TenureChurnTrendChart(tenureCohorts, state.theme));
+    Charts.mountPlot("chartRevHist", Charts.RevenueOverlayHistogram(revHist, state.theme));
   }
 
-  /* ---------------- PAGE 2: SEGMENTATION ---------------- */
+  /* ---------------- PAGE 2: PANDAS & CLEAN DATA STUDIO ---------------- */
+  function ensureDataStudioState() {
+    const ds = state.dataStudio;
+    if (!ds.rawDf) {
+      ds.rawDf =
+        ds.sourceMode === "clean_full"
+          ? DF.buildStandardizedFromSiteData(state.data)
+          : DF.buildRawTelcoAnomalyDemo(state.data, 320);
+    }
+    if (!ds.cleanResult) {
+      ds.cleanResult = DF.standardizeDataset(ds.rawDf, ds.options);
+    }
+  }
+
+  function recomputeDataStudio() {
+    const ds = state.dataStudio;
+    ds.cleanResult = DF.standardizeDataset(ds.rawDf, ds.options);
+  }
+
+  function renderDataStudio(main) {
+    ensureDataStudioState();
+    const ds = state.dataStudio;
+    const res = ds.cleanResult;
+    const before = res.beforeProfile;
+    const after = res.afterProfile;
+    const log = res.log;
+
+    const sourceLabel =
+      ds.sourceMode === "uploaded"
+        ? `Uploaded CSV: ${ds.uploadedName}`
+        : ds.sourceMode === "clean_full"
+          ? "Standardized Telco DataFrame (7,043 rows)"
+          : "Raw Telco Sample with Injected Anomalies (324 rows)";
+
+    main.innerHTML = `
+      ${renderHeader(
+        "Pandas DataFrame & Standardized Clean Datasets",
+        "Standardize raw customer data using import pandas as pd DataFrame workflows: type coercion, deduplication, and schema validation."
+      )}
+
+      <div class="kpi-grid-6">
+        ${kpiCard("Raw Rows", fmtInt(before.rowCount), `${before.colCount} columns`, "#64748B")}
+        ${kpiCard("Clean Rows", fmtInt(after.rowCount), `${log.duplicatesRemoved} duplicates removed`, "#2563EB")}
+        ${kpiCard("Missing Before", fmtInt(before.totalMissing), "Includes blank strings", before.totalMissing > 0 ? "#EF4444" : "#10B981")}
+        ${kpiCard("Missing After", fmtInt(after.totalMissing), "Standardized clean NaN count", after.totalMissing === 0 ? "#10B981" : "#F59E0B")}
+        ${kpiCard("Type Coercions", fmtInt(log.coercedColumns.length), log.coercedColumns.join(", ") || "All types valid", "#6366F1")}
+        ${kpiCard("Schema Status", after.totalMissing === 0 && after.numericLikeCols.length === 0 ? "Clean" : "Needs Review", log.churnStandardized ? "Churn -> Yes/No" : "Standardized types", "#10B981")}
+      </div>
+
+      <div class="card">
+        <div class="ciq-chart-card-head">
+          <div>
+            <h2 class="card-title" style="margin:0;">1. Select or Upload Raw Dataset</h2>
+            <div class="ciq-chart-subtitle">Active Source: <strong>${esc(sourceLabel)}</strong></div>
+          </div>
+          <div class="ciq-chart-actions">
+            <button id="dsUseRawDemo" class="btn ${ds.sourceMode === "raw_demo" ? "btn-primary" : ""}" type="button">Load Raw Messy Sample</button>
+            <button id="dsUseCleanFull" class="btn ${ds.sourceMode === "clean_full" ? "btn-primary" : ""}" type="button">Load Clean 7,043 Dataset</button>
+          </div>
+        </div>
+
+        <div class="ciq-upload-box">
+          <div style="flex:1; min-width:220px;">
+            <strong style="font-size:0.88rem;">Upload Custom CSV into DataFrame Engine</strong>
+            <div style="font-size:0.78rem; color:var(--text-muted);">Runs client-side <code>pd.read_csv()</code> parsing, dtype inference, and standardization without leaving your browser.</div>
+          </div>
+          <input id="dsCsvInput" type="file" accept=".csv,text/csv" />
+        </div>
+        ${ds.uploadError ? `<div class="ciq-banner-demo" style="margin-bottom:0.85rem;"><strong>Upload Error:</strong> ${esc(ds.uploadError)}</div>` : ""}
+
+        <h3 class="ciq-chart-title" style="margin-top:0.5rem;">2. Configure <code>pandas</code> Standardization Pipeline</h3>
+        <div class="ciq-checkbox-grid">
+          <label class="ciq-checkbox-row">
+            <input id="optCoerce" type="checkbox" ${ds.options.coerceNumeric ? "checked" : ""} />
+            <span>Coerce numeric-like text columns (<code>pd.to_numeric(..., errors="coerce")</code>)</span>
+          </label>
+          <label class="ciq-checkbox-row">
+            <input id="optDedupRows" type="checkbox" ${ds.options.removeDuplicates ? "checked" : ""} />
+            <span>Remove exact duplicate rows (<code>df.drop_duplicates()</code>)</span>
+          </label>
+          <label class="ciq-checkbox-row">
+            <input id="optDedupId" type="checkbox" ${ds.options.deduplicateById ? "checked" : ""} />
+            <span>Deduplicate by customer ID (<code>subset=["customerID"]</code>)</span>
+          </label>
+          <label class="ciq-checkbox-row">
+            <input id="optStdChurn" type="checkbox" ${ds.options.standardizeChurn ? "checked" : ""} />
+            <span>Standardize <code>Churn</code> target labels to canonical <code>Yes / No</code></span>
+          </label>
+          <label class="ciq-checkbox-row">
+            <input id="optSnakeCase" type="checkbox" ${ds.options.snakeCaseColumns ? "checked" : ""} />
+            <span>Normalize column headers to <code>snake_case</code></span>
+          </label>
+          <div class="field" style="margin:0;">
+            <label for="optMissingStrategy">Missing Value Strategy</label>
+            <select id="optMissingStrategy">
+              <option value="smart" ${ds.options.missingStrategy === "smart" ? "selected" : ""}>Smart Imputation (tenure=0 -&gt; TotalCharges=0, Median/Mode)</option>
+              <option value="median_mode" ${ds.options.missingStrategy === "median_mode" ? "selected" : ""}>Median (Numeric) &amp; Mode (Categorical)</option>
+              <option value="drop_rows" ${ds.options.missingStrategy === "drop_rows" ? "selected" : ""}>Drop Rows with Missing Values (df.dropna)</option>
+              <option value="zero_unknown" ${ds.options.missingStrategy === "zero_unknown" ? "selected" : ""}>Fill Numeric with 0 &amp; Text with 'Unknown'</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:0.65rem; margin-top:0.85rem;">
+          <button id="dsRunBtn" class="btn btn-primary" type="button">Run Standardization Pipeline</button>
+          <button id="dsDownloadCsvBtn" class="btn" type="button">Download Standardized Clean CSV</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        ${Charts.renderChartCard({
+          id: "chartDqDelta",
+          title: "Standardization Impact",
+          subtitle: "Anomalies detected in Raw DataFrame vs Standardized Clean output",
+          badge: "Before / After",
+          minHeight: 360,
+        })}
+        ${Charts.renderChartCard({
+          id: "chartDqHealth",
+          title: "Standardized Schema Health",
+          subtitle: "Non-null completeness (%) and inferred DataFrame dtype per column",
+          badge: "df.info()",
+          minHeight: 360,
+        })}
+      </div>
+
+      <div class="card">
+        <div class="ciq-tabs" role="tablist">
+          <button class="ciq-tab-btn ${ds.activeTab === "audit" ? "active" : ""}" data-dstab="audit" type="button">Schema &amp; Dtype Audit (df.info)</button>
+          <button class="ciq-tab-btn ${ds.activeTab === "preview" ? "active" : ""}" data-dstab="preview" type="button">DataFrame Preview (df.head)</button>
+          <button class="ciq-tab-btn ${ds.activeTab === "describe" ? "active" : ""}" data-dstab="describe" type="button">Numeric Summary (df.describe)</button>
+          <button class="ciq-tab-btn ${ds.activeTab === "pandas_code" ? "active" : ""}" data-dstab="pandas_code" type="button">import pandas as pd Script</button>
+        </div>
+        <div id="dsTabContent"></div>
+      </div>
+    `;
+
+    Charts.mountPlot("chartDqDelta", Charts.CleaningImpactChart(before, after, state.theme));
+    Charts.mountPlot("chartDqHealth", Charts.DataQualityHealthChart(after.infoTable, state.theme));
+
+    document.getElementById("dsUseRawDemo").addEventListener("click", () => {
+      ds.sourceMode = "raw_demo";
+      ds.uploadError = null;
+      ds.rawDf = DF.buildRawTelcoAnomalyDemo(state.data, 320);
+      recomputeDataStudio();
+      renderDataStudio(main);
+    });
+
+    document.getElementById("dsUseCleanFull").addEventListener("click", () => {
+      ds.sourceMode = "clean_full";
+      ds.uploadError = null;
+      ds.rawDf = DF.buildStandardizedFromSiteData(state.data);
+      recomputeDataStudio();
+      renderDataStudio(main);
+    });
+
+    document.getElementById("dsCsvInput").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = DF.parseCSVText(String(reader.result || ""));
+          ds.sourceMode = "uploaded";
+          ds.uploadedName = file.name;
+          ds.uploadError = null;
+          ds.rawDf = parsed;
+          recomputeDataStudio();
+        } catch (err) {
+          ds.uploadError = err.message;
+        }
+        renderDataStudio(main);
+      };
+      reader.readAsText(file);
+    });
+
+    const syncOptionsFromUi = () => {
+      ds.options.coerceNumeric = document.getElementById("optCoerce").checked;
+      ds.options.removeDuplicates = document.getElementById("optDedupRows").checked;
+      ds.options.deduplicateById = document.getElementById("optDedupId").checked;
+      ds.options.standardizeChurn = document.getElementById("optStdChurn").checked;
+      ds.options.snakeCaseColumns = document.getElementById("optSnakeCase").checked;
+      ds.options.missingStrategy = document.getElementById("optMissingStrategy").value;
+    };
+
+    document.getElementById("dsRunBtn").addEventListener("click", () => {
+      syncOptionsFromUi();
+      recomputeDataStudio();
+      renderDataStudio(main);
+    });
+
+    document.getElementById("dsDownloadCsvBtn").addEventListener("click", () => {
+      const csv = res.df.toCSV();
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "customeriq_standardized_clean.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    document.querySelectorAll("[data-dstab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ds.activeTab = btn.dataset.dstab;
+        renderDataStudioTab();
+        document.querySelectorAll("[data-dstab]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.dstab === ds.activeTab);
+        });
+      });
+    });
+
+    renderDataStudioTab();
+  }
+
+  function renderDataStudioTab() {
+    const container = document.getElementById("dsTabContent");
+    if (!container) return;
+    const ds = state.dataStudio;
+    const res = ds.cleanResult;
+    const before = res.beforeProfile;
+    const after = res.afterProfile;
+
+    if (ds.activeTab === "audit") {
+      const beforeMap = new Map(
+        before.infoTable.map((r) => [String(r.column).trim().toLowerCase().replace(/[_\s-]+/g, ""), r])
+      );
+      container.innerHTML = `
+        <div class="table-wrap">
+          <table class="ciq-table">
+            <thead>
+              <tr>
+                <th>Column (Standardized)</th>
+                <th>Raw Dtype</th>
+                <th>Clean Dtype</th>
+                <th>Non-Null</th>
+                <th>Missing</th>
+                <th>Unique</th>
+                <th>Sample Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${after.infoTable
+                .map((row) => {
+                  const normKey = String(row.column).trim().toLowerCase().replace(/[_\s-]+/g, "");
+                  const rawRow = beforeMap.get(normKey) || {};
+                  const coerced = rawRow.dtype && rawRow.dtype !== row.dtype;
+                  return `
+                  <tr>
+                    <td><strong>${esc(row.column)}</strong></td>
+                    <td><code>${esc(rawRow.dtype || row.dtype)}</code></td>
+                    <td><code>${esc(row.dtype)}</code> ${coerced ? '<span class="ciq-pill ciq-pill-low">Coerced</span>' : ""}</td>
+                    <td>${fmtInt(row.nonNullCount)}</td>
+                    <td>${row.missingCount} (${row.missingPct}%)</td>
+                    <td>${fmtInt(row.uniqueCount)}</td>
+                    <td>${esc(row.sample)}</td>
+                  </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      return;
+    }
+
+    if (ds.activeTab === "preview") {
+      const targetDf = ds.previewMode === "raw" ? ds.rawDf : res.df;
+      const headDf = targetDf.head(15);
+      const cols = headDf.columns.slice(0, 12);
+      container.innerHTML = `
+        <div class="controls-row" style="justify-content:space-between; align-items:center;">
+          <span style="font-size:0.84rem; color:var(--text-muted);">
+            Showing <code>df.head(15)</code> (${cols.length} of ${headDf.columns.length} columns · ${fmtInt(targetDf.rows.length)} total rows)
+          </span>
+          <div style="display:flex; gap:0.5rem;">
+            <button id="pvCleanBtn" class="btn ${ds.previewMode === "clean" ? "btn-primary" : ""}" type="button">Standardized Clean DataFrame</button>
+            <button id="pvRawBtn" class="btn ${ds.previewMode === "raw" ? "btn-primary" : ""}" type="button">Raw Input DataFrame</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="ciq-table">
+            <thead>
+              <tr>${cols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
+            </thead>
+            <tbody>
+              ${headDf.rows
+                .map(
+                  (r) => `
+                <tr>${cols
+                  .map((c) => {
+                    const v = r[c];
+                    const missing = DF.isMissingValue(v);
+                    return `<td>${missing ? '<span class="ciq-pill ciq-pill-high">NaN</span>' : esc(v)}</td>`;
+                  })
+                  .join("")}</tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      document.getElementById("pvCleanBtn").addEventListener("click", () => {
+        ds.previewMode = "clean";
+        renderDataStudioTab();
+      });
+      document.getElementById("pvRawBtn").addEventListener("click", () => {
+        ds.previewMode = "raw";
+        renderDataStudioTab();
+      });
+      return;
+    }
+
+    if (ds.activeTab === "describe") {
+      const desc = after.describeTable;
+      container.innerHTML =
+        desc.length === 0
+          ? `<p style="color:var(--text-muted);">No numeric columns available for <code>df.describe()</code>.</p>`
+          : `
+        <div class="table-wrap">
+          <table class="ciq-table">
+            <thead>
+              <tr>
+                <th>Feature</th>
+                <th>count</th>
+                <th>mean</th>
+                <th>std</th>
+                <th>min</th>
+                <th>25%</th>
+                <th>50%</th>
+                <th>75%</th>
+                <th>max</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${desc
+                .map(
+                  (d) => `
+                <tr>
+                  <td><strong>${esc(d.column)}</strong></td>
+                  <td>${fmtInt(d.count)}</td>
+                  <td>${d.mean}</td>
+                  <td>${d.std}</td>
+                  <td>${d.min}</td>
+                  <td>${d.p25}</td>
+                  <td>${d.p50}</td>
+                  <td>${d.p75}</td>
+                  <td>${d.max}</td>
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      return;
+    }
+
+    const pyCode = DF.generatePandasCode(ds.options);
+    container.innerHTML = `
+      <div class="ciq-code-header">
+        <span style="font-size:0.85rem; color:var(--text-muted);">Reproducible Python script matching your exact pipeline configuration:</span>
+        <button id="copyPandasBtn" class="btn btn-primary" type="button">Copy Python Script</button>
+      </div>
+      <pre class="code-block"><code>${esc(pyCode)}</code></pre>
+      <div style="margin-top:0.85rem;">
+        <strong style="font-size:0.86rem;">Execution Trace (${res.log.steps.length} steps applied):</strong>
+        <ul class="ciq-step-list">
+          ${res.log.steps.map((s) => `<li>${esc(s)}</li>`).join("")}
+        </ul>
+      </div>
+    `;
+
+    document.getElementById("copyPandasBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("copyPandasBtn");
+      try {
+        await navigator.clipboard.writeText(pyCode);
+        btn.textContent = "Copied!";
+        setTimeout(() => {
+          btn.textContent = "Copy Python Script";
+        }, 1600);
+      } catch (_err) {
+        btn.textContent = "Select & Copy Above";
+      }
+    });
+  }
+
+  /* ---------------- PAGE 3: SEGMENTATION ---------------- */
   function renderSegmentation(main) {
     const { segmentSummary } = state.data;
     main.innerHTML = `
       ${renderHeader(
         "Customer Segmentation Studio",
-        "Standardized K-Means behavioral clusters (k = 4) with dynamic business naming and 2D PCA projection."
+        "Standardized K-Means behavioral clusters (k = 4) with dynamic business naming and modular Plotly components."
       )}
       <div class="kpi-grid-4">
         ${segmentSummary
@@ -264,18 +561,27 @@
           .join("")}
       </div>
 
-      <div class="card">
-        <div class="controls-row" style="justify-content: space-between; align-items: center;">
-          <h2 class="card-title" style="margin:0;">Interactive Cluster Projection</h2>
-          <div class="field" style="max-width: 260px; flex: 0 1 260px;">
-            <select id="scatterAxisSelect">
+      <div class="grid-2">
+        ${Charts.renderChartCard({
+          id: "chartSegScatter",
+          title: "Interactive Cluster Projection",
+          subtitle: "WebGL scatter component across PCA or raw behavioral axes",
+          minHeight: 430,
+          controlsHtml: `
+            <select id="scatterAxisSelect" style="padding:0.35rem 0.6rem; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface-alt); color:var(--text-main); font-size:0.82rem;">
               <option value="pca" ${state.scatterMode === "pca" ? "selected" : ""}>PCA-1 vs PCA-2 (Standardized)</option>
               <option value="tenure_mc" ${state.scatterMode === "tenure_mc" ? "selected" : ""}>Tenure vs Monthly Charges</option>
               <option value="mc_tc" ${state.scatterMode === "mc_tc" ? "selected" : ""}>Monthly Charges vs Total Charges</option>
             </select>
-          </div>
-        </div>
-        <div id="chartSegScatter" class="chart-box" style="min-height: 430px;"></div>
+          `,
+        })}
+        ${Charts.renderChartCard({
+          id: "chartSegSizes",
+          title: "Cluster Size & Churn Breakdown",
+          subtitle: "Customer volume and attrition concentration per segment",
+          badge: "Bar Component",
+          minHeight: 430,
+        })}
       </div>
 
       <div class="card">
@@ -321,48 +627,18 @@
       drawScatter();
     });
     drawScatter();
+    Charts.mountPlot("chartSegSizes", Charts.SegmentSizeBarChart(segmentSummary, state.theme));
   }
 
   function drawScatter() {
-    const sample = state.data.scatterSample;
-    const mode = state.scatterMode;
-    const cfg =
-      mode === "pca"
-        ? { x: (r) => r.px, y: (r) => r.py, xl: "PCA Component 1", yl: "PCA Component 2", title: "K-Means Clusters in 2D PCA Space" }
-        : mode === "tenure_mc"
-          ? { x: (r) => r.t, y: (r) => r.mc, xl: "Tenure (months)", yl: "Monthly Charges ($)", title: "Tenure vs Monthly Charges by Segment" }
-          : { x: (r) => r.mc, y: (r) => r.tc, xl: "Monthly Charges ($)", yl: "Total Charges ($)", title: "Monthly Charges vs Total Charges by Segment" };
-
-    const traces = Object.keys(SEGMENT_COLORS).map((seg) => {
-      const pts = sample.filter((r) => r.seg === seg);
-      return {
-        type: "scattergl",
-        mode: "markers",
-        name: seg,
-        x: pts.map(cfg.x),
-        y: pts.map(cfg.y),
-        text: pts.map(
-          (r) =>
-            `${r.id}<br>Segment: ${r.seg}<br>Tenure: ${r.t}m<br>Monthly: $${r.mc}<br>Churn: ${r.ch}`
-        ),
-        hoverinfo: "text",
-        marker: { size: 6, opacity: 0.75, color: SEGMENT_COLORS[seg] },
-      };
-    });
-
-    const layout = baseLayout(cfg.title, 430);
-    layout.xaxis.title = cfg.xl;
-    layout.yaxis.title = cfg.yl;
-    layout.legend = { orientation: "h", y: 1.1, x: 1, xanchor: "right" };
-    Plotly.newPlot("chartSegScatter", traces, layout, {
-      responsive: true,
-      displayModeBar: false,
-    });
+    Charts.mountPlot(
+      "chartSegScatter",
+      Charts.ClusterScatterChart(state.data.scatterSample, state.scatterMode, state.theme)
+    );
   }
 
-  /* ---------------- PAGE 3: PREDICTION & SIMULATOR ---------------- */
+  /* ---------------- PAGE 4: PREDICTION & SIMULATOR ---------------- */
   function scoreSimulator(sim) {
-    // Calibrated logistic scorer aligned with balanced Logistic Regression bundle
     let logit = -0.45;
     if (sim.contract === "Month-to-month") logit += 1.25;
     else if (sim.contract === "Two year") logit -= 1.35;
@@ -392,7 +668,7 @@
     main.innerHTML = `
       ${renderHeader(
         "Churn Prediction & Model Intelligence",
-        "Stratified model comparison (Logistic Regression, Decision Tree, Random Forest) and interactive churn simulator."
+        "Stratified model comparison, ROC curves, feature churn lift drivers, and interactive simulator."
       )}
 
       <div class="kpi-grid-3">
@@ -409,23 +685,46 @@
       </div>
 
       <div class="grid-2">
-        <div class="card"><div id="chartModelCmp" class="chart-box"></div></div>
-        <div class="card">
-          <div class="controls-row" style="justify-content: space-between; align-items:center;">
-            <h2 class="card-title" style="margin:0;">Confusion Matrix</h2>
-            <div class="field" style="max-width:210px; flex:0 1 210px;">
-              <select id="modelMatrixSelect">
-                ${evals
-                  .map(
-                    (m) =>
-                      `<option value="${esc(m.modelName)}" ${m.modelName === chosen.modelName ? "selected" : ""}>${esc(m.modelName)}</option>`
-                  )
-                  .join("")}
-              </select>
-            </div>
-          </div>
-          <div id="chartConfMatrix" class="chart-box" style="min-height:310px;"></div>
-        </div>
+        ${Charts.renderChartCard({
+          id: "chartModelCmp",
+          title: "Classifier Metrics Benchmark",
+          subtitle: "Accuracy, Precision, Recall, F1-Score, and ROC-AUC",
+          badge: "Grouped Bar",
+          minHeight: 350,
+        })}
+        ${Charts.renderChartCard({
+          id: "chartRocCurves",
+          title: "ROC Discrimination Curves",
+          subtitle: "Empirical scorer curve & calibrated classifier tradeoffs",
+          badge: "ROC-AUC",
+          minHeight: 350,
+        })}
+      </div>
+
+      <div class="grid-2">
+        ${Charts.renderChartCard({
+          id: "chartConfMatrix",
+          title: "Confusion Matrix",
+          subtitle: "True/False classification counts on stratified test set",
+          minHeight: 340,
+          controlsHtml: `
+            <select id="modelMatrixSelect" style="padding:0.35rem 0.6rem; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-surface-alt); color:var(--text-main); font-size:0.82rem;">
+              ${evals
+                .map(
+                  (m) =>
+                    `<option value="${esc(m.modelName)}" ${m.modelName === chosen.modelName ? "selected" : ""}>${esc(m.modelName)}</option>`
+                )
+                .join("")}
+            </select>
+          `,
+        })}
+        ${Charts.renderChartCard({
+          id: "chartFeatureDrivers",
+          title: "Top Churn Risk Drivers",
+          subtitle: "Observed churn rate delta (pp) computed from standardized records",
+          badge: "DataFrame Lift",
+          minHeight: 340,
+        })}
       </div>
 
       <div class="card">
@@ -500,27 +799,14 @@
       </div>
     `;
 
-    // Grouped bar chart
-    const metrics = ["accuracy", "precision", "recall", "f1", "rocAuc"];
-    const metricLabels = ["Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC"];
-    const colors = ["#2563EB", "#F59E0B", "#10B981"];
-
-    const cmpLayout = baseLayout("Test-Set Performance Comparison", 340);
-    cmpLayout.barmode = "group";
-    cmpLayout.yaxis.range = [0, 1.05];
-    cmpLayout.legend = { orientation: "h", y: 1.12, x: 1, xanchor: "right" };
-
-    Plotly.newPlot(
-      "chartModelCmp",
-      evals.map((m, i) => ({
-        type: "bar",
-        name: m.modelName,
-        x: metricLabels,
-        y: metrics.map((k) => m[k]),
-        marker: { color: colors[i % colors.length] },
-      })),
-      cmpLayout,
-      { responsive: true, displayModeBar: false }
+    Charts.mountPlot("chartModelCmp", Charts.ModelComparisonBarChart(evals, state.theme));
+    Charts.mountPlot(
+      "chartRocCurves",
+      Charts.RocCurveComparisonChart(state.data.customers, evals, state.theme)
+    );
+    Charts.mountPlot(
+      "chartFeatureDrivers",
+      Charts.FeatureDriversBarChart(state.data.customers, state.theme)
     );
 
     document.getElementById("modelMatrixSelect").addEventListener("change", (e) => {
@@ -556,42 +842,7 @@
   function drawConfMatrix() {
     const evals = state.data.modelEvaluations;
     const m = evals.find((x) => x.modelName === state.selectedModel) || evals[0];
-    const cm = m.confusionMatrix; // [[TN, FP], [FN, TP]]
-    const pal = plotlyPalette();
-
-    const layout = baseLayout(`${m.modelName} Confusion Matrix`, 310);
-    layout.xaxis = { title: "Predicted", tickvals: [0, 1], ticktext: ["Retained (No)", "Churned (Yes)"] };
-    layout.yaxis = { title: "Actual", tickvals: [0, 1], ticktext: ["Retained (No)", "Churned (Yes)"], autorange: "reversed" };
-    layout.annotations = [];
-    for (let r = 0; r < 2; r++) {
-      for (let c = 0; c < 2; c++) {
-        layout.annotations.push({
-          x: c,
-          y: r,
-          text: String(cm[r][c]),
-          showarrow: false,
-          font: { size: 16, color: "#FFFFFF" },
-        });
-      }
-    }
-
-    Plotly.newPlot(
-      "chartConfMatrix",
-      [
-        {
-          type: "heatmap",
-          z: cm,
-          colorscale: [
-            [0, "#1E3A8A"],
-            [1, "#2563EB"],
-          ],
-          showscale: false,
-          hovertemplate: "Count: %{z}<extra></extra>",
-        },
-      ],
-      layout,
-      { responsive: true, displayModeBar: false }
-    );
+    Charts.mountPlot("chartConfMatrix", Charts.ConfusionMatrixHeatmap(m, state.theme));
   }
 
   function updateSimulator() {
@@ -624,7 +875,7 @@
     `;
   }
 
-  /* ---------------- PAGE 4: BUSINESS INSIGHTS ---------------- */
+  /* ---------------- PAGE 5: BUSINESS INSIGHTS ---------------- */
   function renderInsights(main) {
     const {
       kpis,
@@ -683,9 +934,29 @@
         ${kpiCard("Shallow Adoption Cohort", fmtInt(kpis.lowEngagementCount), "Tenure <= 18m & <= 1 add-on", "#F59E0B")}
       </div>
 
+      ${Charts.renderChartCard({
+        id: "chartSegRevChurn",
+        title: "Segment Revenue Exposure vs Churn Risk",
+        subtitle: "Monthly revenue contribution ($) overlaid with observed attrition rate (%)",
+        badge: "Dual-Axis Component",
+        minHeight: 370,
+      })}
+
       <div class="grid-2">
-        <div class="card"><div id="chartContractBar" class="chart-box"></div></div>
-        <div class="card"><div id="chartTierBar" class="chart-box"></div></div>
+        ${Charts.renderChartCard({
+          id: "chartContractBar",
+          title: "Contract Churn Breakdown",
+          subtitle: "Observed attrition across contract commitments",
+          badge: "Bar Component",
+          minHeight: 340,
+        })}
+        ${Charts.renderChartCard({
+          id: "chartTierBar",
+          title: "Monthly Charge Quartiles",
+          subtitle: "Churn rate sensitivity across pricing tiers",
+          badge: "Quartile Bar",
+          minHeight: 340,
+        })}
       </div>
 
       <div class="card">
@@ -743,48 +1014,15 @@
       </div>
     `;
 
-    const cLayout = baseLayout("Observed Churn Rate (%) by Contract Type", 340);
-    cLayout.yaxis.title = "Churn Rate (%)";
-    Plotly.newPlot(
-      "chartContractBar",
-      [
-        {
-          type: "bar",
-          x: contractSummary.map((c) => c.contract),
-          y: contractSummary.map((c) => c.churnRate),
-          text: contractSummary.map((c) => `${c.churnRate.toFixed(1)}%`),
-          textposition: "outside",
-          marker: { color: ["#EF4444", "#F59E0B", "#10B981"] },
-        },
-      ],
-      cLayout,
-      { responsive: true, displayModeBar: false }
-    );
-
-    const tLayout = baseLayout("Observed Churn Rate (%) by Monthly Charge Quartile", 340);
-    tLayout.yaxis.title = "Churn Rate (%)";
-    Plotly.newPlot(
-      "chartTierBar",
-      [
-        {
-          type: "bar",
-          x: chargeTierSummary.map((t) => t.tier),
-          y: chargeTierSummary.map((t) => t.churnRate),
-          text: chargeTierSummary.map((t) => `${t.churnRate.toFixed(1)}%`),
-          textposition: "outside",
-          marker: { color: "#2563EB" },
-        },
-      ],
-      tLayout,
-      { responsive: true, displayModeBar: false }
-    );
+    Charts.mountPlot("chartSegRevChurn", Charts.SegmentRevenueChurnChart(segmentSummary, state.theme));
+    Charts.mountPlot("chartContractBar", Charts.ContractChurnBarChart(contractSummary, state.theme));
+    Charts.mountPlot("chartTierBar", Charts.ChargeTierBarChart(chargeTierSummary, state.theme));
   }
 
-  /* ---------------- PAGE 5: CUSTOMER EXPLORER ---------------- */
+  /* ---------------- PAGE 6: CUSTOMER EXPLORER ---------------- */
   function getFilteredCustomers() {
     const { search, segment, churn, risk } = state.explorer;
     const q = search.trim().toLowerCase();
-    // cols: [id, gender, senior, tenure, internet, contract, payment, monthly, total, churn, segment, prob, risk, sec, tech, paperless]
     return state.data.customers.filter((row) => {
       if (q && !row[0].toLowerCase().includes(q)) return false;
       if (segment !== "All" && row[10] !== segment) return false;
@@ -799,7 +1037,7 @@
     main.innerHTML = `
       ${renderHeader(
         "Customer Explorer",
-        "Search, filter, export, and inspect individual customer profiles across all 7,043 records."
+        "Search, filter, export, and inspect individual customer profiles across all 7,043 standardized records."
       )}
       <div class="card">
         <div class="controls-row">
@@ -990,34 +1228,57 @@
     `;
   }
 
-  /* ---------------- PAGE 6: DATA & ARCHITECTURE ---------------- */
+  /* ---------------- PAGE 7: DATA & ARCHITECTURE ---------------- */
   function renderAbout(main) {
     const m = state.data.meta;
     main.innerHTML = `
       ${renderHeader(
         "Data & Architecture",
-        "Static GitHub Pages showcase powered by persisted CustomerIQ SQLite outputs, plus local Streamlit setup."
+        "Modular Plotly chart components, Pandas DataFrame standardization workflows, and Streamlit + SQLite backend."
       )}
       <div class="kpi-grid-3">
-        ${kpiCard("Dataset Records", fmtInt(m.rowCount), `${m.colCount} schema columns`, "#2563EB")}
-        ${kpiCard("ML Models Evaluated", "3", "LogReg · Decision Tree · Random Forest", "#10B981")}
+        ${kpiCard("Dataset Records", fmtInt(m.rowCount), `${m.colCount} standardized schema columns`, "#2563EB")}
+        ${kpiCard("Plotly Chart Components", "14", "Modular theme-aware components in charts.js", "#10B981")}
         ${kpiCard("Last Pipeline Run", esc(m.updatedAt), "Persisted in customeriq.db", "#6366F1")}
       </div>
 
+      <div class="grid-2">
+        <div class="card">
+          <h2 class="card-title">Modular Plotly Chart Architecture</h2>
+          <p style="font-size:0.88rem; color:var(--text-muted); margin-top:0;">
+            Every visualization on this dashboard is rendered through reusable components in <code>assets/charts.js</code>
+            (mirroring <code>utils/visualizations.py</code> in the Streamlit backend):
+          </p>
+          <ul class="ciq-step-list">
+            <li><code>SegmentDonutChart</code>, <code>TenureChurnTrendChart</code>, <code>RevenueOverlayHistogram</code></li>
+            <li><code>ClusterScatterChart</code> (WebGL PCA/feature projection) &amp; <code>SegmentSizeBarChart</code></li>
+            <li><code>ModelComparisonBarChart</code>, <code>RocCurveComparisonChart</code>, <code>ConfusionMatrixHeatmap</code>, <code>FeatureDriversBarChart</code></li>
+            <li><code>SegmentRevenueChurnChart</code>, <code>ContractChurnBarChart</code>, <code>ChargeTierBarChart</code></li>
+            <li><code>DataQualityHealthChart</code> &amp; <code>CleaningImpactChart</code></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Pandas DataFrame Standardization</h2>
+          <p style="font-size:0.88rem; color:var(--text-muted); margin-top:0;">
+            CustomerIQ enforces a standardized clean dataset contract across both browser and Python (<code>utils/preprocessing.py</code>):
+          </p>
+          <ul class="ciq-step-list">
+            <li>Header trimming &amp; optional <code>snake_case</code> normalization</li>
+            <li>Whitespace &amp; sentinel (<code>" "</code>, <code>N/A</code>, <code>null</code>) conversion to <code>NaN</code></li>
+            <li>Numeric type coercion via <code>pd.to_numeric(..., errors="coerce")</code></li>
+            <li>Row &amp; <code>customerID</code> deduplication via <code>drop_duplicates()</code></li>
+            <li>Target standardization (<code>Churn</code> -&gt; <code>Yes / No</code>) &amp; domain-aware imputation</li>
+          </ul>
+        </div>
+      </div>
+
       <div class="card">
-        <h2 class="card-title">How This GitHub Pages Site Works</h2>
-        <p style="font-size:0.9rem; color:var(--text-muted); margin-top:0;">
-          GitHub Pages serves static assets directly without a Python server. This dashboard renders the exact
-          customer records, K-Means cluster assignments, PCA coordinates, churn predictions, and model evaluations
-          exported from <code>data/customeriq.db</code> in pure HTML/CSS/JavaScript and Plotly.js for instant loading.
-        </p>
-        <p style="font-size:0.9rem; color:var(--text-muted);">
-          To upload custom CSV/Excel files or retrain live Scikit-learn pipelines on new data, run the full
-          Streamlit application locally or deploy it to Streamlit Community Cloud (entrypoint: <code>app.py</code>).
-        </p>
+        <h2 class="card-title">Run Full Python + Streamlit + Pandas Stack Locally</h2>
         <pre class="code-block">git clone https://github.com/MrHarshalBane/CustomerIQ.git
 cd CustomerIQ
 pip install -r requirements.txt
+pytest -v
 streamlit run app.py</pre>
       </div>
     `;
@@ -1027,6 +1288,7 @@ streamlit run app.py</pre>
     const main = document.getElementById("appMain");
     if (!state.data) return;
     if (state.page === "dashboard") renderDashboard(main);
+    else if (state.page === "datastudio") renderDataStudio(main);
     else if (state.page === "segmentation") renderSegmentation(main);
     else if (state.page === "prediction") renderPrediction(main);
     else if (state.page === "insights") renderInsights(main);
