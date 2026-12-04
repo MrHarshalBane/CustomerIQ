@@ -90,8 +90,22 @@ CustomerIQ/
 │   └── .gitkeep
 │
 └── assets/
-    └── logo.png                    # CustomerIQ brand logo
+    ├── logo.png                    # CustomerIQ brand logo
+    ├── charts.js                   # Modular Plotly.js chart component library (14 components)
+    ├── dataframe.js                # Pandas-style DataFrame standardization & CSV cleaning engine
+    ├── app.js                      # Static GitHub Pages dashboard controller
+    ├── style.css                   # Light/Dark enterprise theme styles
+    └── site-data.json              # Persisted static snapshot exported from SQLite & ML models
 ```
+
+---
+
+## GitHub Pages Static Showcase (Plotly Components & Pandas DataFrame Studio)
+
+The live static site at `index.html` mirrors the Streamlit analytics stack using:
+
+- **Modular Plotly Chart Components (`assets/charts.js`)**: Reusable, theme-aware chart specs (`SegmentDonutChart`, `TenureChurnTrendChart`, `RevenueOverlayHistogram`, `ClusterScatterChart`, `SegmentSizeBarChart`, `ModelComparisonBarChart`, `RocCurveComparisonChart`, `ConfusionMatrixHeatmap`, `FeatureDriversBarChart`, `SegmentRevenueChurnChart`, `ContractChurnBarChart`, `ChargeTierBarChart`, `DataQualityHealthChart`, `CleaningImpactChart`).
+- **Pandas DataFrame Standardization Studio (`assets/dataframe.js`)**: Interactive `import pandas as pd` workflow in the browser supporting raw anomaly inspection, custom CSV upload, numeric coercion (`pd.to_numeric`), deduplication, canonical `Churn` standardization, `df.head()` / `df.info()` / `df.describe()` views, and clean CSV export.
 
 ---
 

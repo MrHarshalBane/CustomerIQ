@@ -33,8 +33,10 @@ from utils.prediction import (
 )
 from utils.preprocessing import (
     clean_dataset,
+    compute_dataframe_describe,
     inspect_dataset,
     read_uploaded_file,
+    standardize_dataframe_schema,
 )
 from utils.sample_data import generate_synthetic_telco_data
 from utils.segmentation import (
@@ -191,3 +193,17 @@ def test_end_to_end_ml_sqlite_and_visuals(tmp_path: Path):
         assert fig_cm is not None
         fig_diag = plot_elbow_silhouette_matplotlib(pd.DataFrame({"k": [2, 3], "inertia": [100, 60], "silhouette": [0.4, 0.45]}), theme=theme)
         assert fig_diag is not None
+
+
+def test_standardize_dataframe_schema_and_describe():
+    raw_df = generate_synthetic_telco_data(n_rows=120, seed=11)
+    std_df, log = standardize_dataframe_schema(raw_df, snake_case=True)
+    assert log["snake_case_applied"] is True
+    assert "customer_id" in std_df.columns
+    assert "total_charges" in std_df.columns
+    assert log["missing_after"] == 0
+
+    desc = compute_dataframe_describe(std_df)
+    assert not desc.empty
+    assert "feature" in desc.columns
+    assert "mean" in desc.columns
